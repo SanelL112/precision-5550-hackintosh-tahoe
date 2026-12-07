@@ -1,0 +1,13 @@
+# macOS Finder / AppleDouble metadata
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# Editor & OpenCore backups / logs
+*.bak
+*.pre-*
+*.log
+*.panic
+*.ips
+*~
