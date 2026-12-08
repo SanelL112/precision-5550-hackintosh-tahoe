@@ -1,0 +1,261 @@
+diff --git a/BrcmPatchRAM/BlueToolFixup.cpp b/BrcmPatchRAM/BlueToolFixup.cpp
+index 9ec46cf..ba41e53 100644
+--- a/BrcmPatchRAM/BlueToolFixup.cpp
++++ b/BrcmPatchRAM/BlueToolFixup.cpp
+@@ -224,11 +224,219 @@ static const uint8_t kFastConnectA2DPGateMask12_0[] =
+     0xFF, 0xFF, 0xFF
+ };
+ 
++// Optional 16 kHz mSBC Wideband Speech (WBS) support for third-party controllers (e.g. Intel AX201).
++// Activated by boot-arg -btlfxwbs (plus optional -btlfxwbsalt4 to keep Apple's default alt-setting 4).
++// 1. Force isWbsSupported_chipset() to return 1 for THIRD_PARTY_DONGLE (still respects DisableWBS).
++static const uint8_t kWbsChipsetCheckOriginal[] =
++{
++    0x55, 0x48, 0x89, 0xE5,             // push rbp; mov rbp, rsp
++    0xE8, 0x31, 0xFD, 0x01, 0x00,       // call getControllerInfo
++    0x8B, 0x88, 0x34, 0x03, 0x00, 0x00, // mov ecx, [rax + 0x334]
++    0x8D, 0x41, 0xFF,                   // lea eax, [rcx - 1]
++    0x3D, 0xCE, 0x07, 0x00, 0x00,       // cmp eax, 0x7ce
++    0x77                                // ja ...
++};
++
++static const uint8_t kWbsChipsetCheckFindMask[] =
++{
++    0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0x00, 0x00, 0x00, 0x00,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF
++};
++
++static const uint8_t kWbsChipsetCheckPatched[] =
++{
++    0x00, 0x00, 0x00, 0x00,
++    0xB0, 0x01, 0x5D, 0xC3, 0x90,       // mov al, 1; pop rbp; ret; nop
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00
++};
++
++static const uint8_t kWbsChipsetCheckReplaceMask[] =
++{
++    0x00, 0x00, 0x00, 0x00,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00
++};
++
++// 2. Make BT_VSC_WriteWBSEnable return 0xe13 (immediate sync success) when the vendor VSC ptr is NULL.
++static const uint8_t kWbsWriteEnableVscOriginal[] =
++{
++    0x48, 0x8B, 0x05, 0x69, 0x0C, 0x94, 0x00, // mov rax, [rip + slot]
++    0x48, 0x85, 0xC0,                         // test rax, rax
++    0x74, 0x27,                               // je null_handler
++    0x48, 0x8B, 0x75, 0xE0,                   // mov rsi, [rbp - 0x20]
++    0x89, 0xDF,                               // mov edi, ebx
++    0x4C, 0x89, 0xF2,                         // mov rdx, r14
++    0xFF, 0xD0,                               // call rax
++    0x89, 0xC3,                               // mov ebx, eax
++    0x85, 0xC0,                               // test eax, eax
++    0x75, 0x1B,                               // jne err
++    0x31, 0xDB,                               // xor ebx, ebx
++    0xEB, 0x05,                               // jmp done
++    0xBB, 0x65, 0x00, 0x00, 0x00,             // mov ebx, 0x65
++    0x89, 0xD8,                               // mov eax, ebx
++    0x48, 0x83, 0xC4, 0x08,                   // add rsp, 8
++    0x5B, 0x41, 0x5E, 0x41, 0x5F, 0x5D, 0xC3, // epilogue; ret
++    0xBB, 0x11, 0x0E, 0x00, 0x00              // mov ebx, 0xe11
++};
++
++static const uint8_t kWbsWriteEnableVscFindMask[] =
++{
++    0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF
++};
++
++static const uint8_t kWbsWriteEnableVscPatched[] =
++{
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x13, 0x00, 0x00, 0x00              // mov ebx, 0xe13
++};
++
++static const uint8_t kWbsWriteEnableVscReplaceMask[] =
++{
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0xFF, 0x00, 0x00, 0x00
++};
++
++// 3. In SetISOCAlternateInterface, pick USB ISOC Alt-Setting 6 (wMaxPacketSize=63) for airMode==3 (mSBC),
++// instead of Apple's Broadcom Alt-Setting 4, while keeping Alt-Setting 2 for airMode==2 (CVSD).
++static const uint8_t kWbsIsoAltSetting6Original[] =
++{
++    0x45, 0x31, 0xFF,                               // xor r15d, r15d
++    0x80, 0xFA, 0x03,                               // cmp dl, 3
++    0x41, 0x0F, 0x94, 0xC7,                         // sete r15b
++    0x48, 0x8B, 0x06,                               // mov rax, [rsi]
++    0x42, 0x8D, 0x34, 0x7D, 0x02, 0x00, 0x00, 0x00, // lea esi, [r15*2 + 2]
++    0x48, 0x89, 0xDF,                               // mov rdi, rbx
++    0xFF, 0x90, 0xB0, 0x00, 0x00, 0x00,             // call [rax + 0xb0]
++    0x85, 0xC0,                                     // test eax, eax
++    0x0F, 0x85, 0xEA, 0x00, 0x00, 0x00,             // jne err
++    0x45, 0x00, 0xFF,                               // add r15b, r15b
++    0x41, 0x80, 0xC7, 0x02,                         // add r15b, 2
++    0x48, 0x8D, 0x75, 0xD4,                         // lea rsi, [rbp - 0x2c]
++    0xC6, 0x06, 0x00,                               // mov byte ptr [rsi], 0
++    0x45, 0x88, 0x7E, 0x61                          // mov byte ptr [r14 + 0x61], r15b
++};
++
++static const uint8_t kWbsIsoAltSetting6FindMask[] =
++{
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF
++};
++
++static const uint8_t kWbsIsoAltSetting6Patched[] =
++{
++    0x48, 0x8B, 0x03,                               // mov rax, [rbx]
++    0x41, 0xBF, 0x02, 0x00, 0x00, 0x00,             // mov r15d, 2
++    0x80, 0xFA, 0x03,                               // cmp dl, 3
++    0x75, 0x03,                                     // jne +3
++    0x41, 0xB7, 0x06,                               // mov r15b, 6
++    0x44, 0x89, 0xFE,                               // mov esi, r15d
++    0x90,                                           // nop
++    0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x90, 0x90, 0x90,                               // nop; nop; nop
++    0x90, 0x90, 0x90, 0x90,                         // nop; nop; nop; nop
++    0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00
++};
++
++static const uint8_t kWbsIsoAltSetting6ReplaceMask[] =
++{
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF,
++    0xFF,
++    0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF,
++    0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00
++};
++
+ static bool shouldPatchBoardId = false;
+ static bool shouldPatchAddress = false;
+ static bool shouldPatchNvramCheck = false;
+ static bool shouldPatchA2DPCheck = false;
+ static bool loggedA2DPCheckMiss = false;
++static bool shouldPatchWBS = false;
++static bool shouldKeepWBSAlt4 = false;
+ 
+ static constexpr size_t kBoardIdSize = sizeof("Mac-F60DEB81FF30ACF6");
+ static constexpr size_t kBoardIdSizeLegacy = sizeof("Mac-F22586C8");
+@@ -290,6 +498,12 @@ static bool searchAndPatchNamedWithMask(const void *haystack, size_t haystackSiz
+     return searchAndPatchNamedWithMask(haystack, haystackSize, path, name, needle, findSize * sizeof(T), findMask, findMaskSize * sizeof(T), patch, replaceSize * sizeof(T), patchMask, replaceMaskSize * sizeof(T));
+ }
+ 
++template <size_t findSize, size_t findMaskSize, size_t replaceSize, size_t replaceMaskSize, typename T>
++static void searchAndPatchWbsWithMask(const void *haystack, size_t haystackSize, const char *path, const char *name, const T (&needle)[findSize], const T (&findMask)[findMaskSize], const T (&patch)[replaceSize], const T (&patchMask)[replaceMaskSize]) {
++    if (KernelPatcher::findAndReplaceWithMask(const_cast<void *>(haystack), haystackSize, needle, findSize * sizeof(T), findMask, findMaskSize * sizeof(T), patch, replaceSize * sizeof(T), patchMask, replaceMaskSize * sizeof(T)))
++        SYSLOG(MODULE_SHORT, "[wbs] patched %s in %s", name, path);
++}
++
+ 
+ #pragma mark - Patched functions
+ 
+@@ -334,6 +548,12 @@ static void patched_cs_validate_page(vnode_t vp, memory_object_t pager, memory_o
+                     SYSLOG(MODULE_SHORT, "[a2dpcheck] enabled for bluetoothd, but no known FastConnect Gate pattern was seen yet");
+                 }
+             }
++            if (shouldPatchWBS && getKernelVersion() >= KernelVersion::Sequoia) {
++                searchAndPatchWbsWithMask(data, PAGE_SIZE, path, "isWbsSupported_chipset (Intel mSBC)", kWbsChipsetCheckOriginal, kWbsChipsetCheckFindMask, kWbsChipsetCheckPatched, kWbsChipsetCheckReplaceMask);
++                searchAndPatchWbsWithMask(data, PAGE_SIZE, path, "BT_VSC_WriteWBSEnable (sync 0xe13)", kWbsWriteEnableVscOriginal, kWbsWriteEnableVscFindMask, kWbsWriteEnableVscPatched, kWbsWriteEnableVscReplaceMask);
++                if (!shouldKeepWBSAlt4)
++                    searchAndPatchWbsWithMask(data, PAGE_SIZE, path, "SetISOCAlternateInterface (Alt-6 63B)", kWbsIsoAltSetting6Original, kWbsIsoAltSetting6FindMask, kWbsIsoAltSetting6Patched, kWbsIsoAltSetting6ReplaceMask);
++            }
+         }
+     }
+ }
+@@ -368,6 +588,10 @@ static void pluginStart() {
+         shouldPatchA2DPCheck = checkKernelArgument("-btlfxa2dpcheck");
+         if (shouldPatchA2DPCheck)
+             SYSLOG(MODULE_SHORT, "[a2dpcheck] bluetoothd Read Clock workaround enabled (fast-connect A2DP bypass)");
++        shouldPatchWBS = checkKernelArgument("-btlfxwbs");
++        shouldKeepWBSAlt4 = checkKernelArgument("-btlfxwbsalt4");
++        if (shouldPatchWBS)
++            SYSLOG(MODULE_SHORT, "[wbs] 16 kHz mSBC WBS patches enabled for bluetoothd (alt=%s)", shouldKeepWBSAlt4 ? "4" : "6");
+         KernelPatcher::RouteRequest csRoute = KernelPatcher::RouteRequest("_cs_validate_page", patched_cs_validate_page, orig_cs_validate);
+         if (!patcher.routeMultipleLong(KernelPatcher::KernelID, &csRoute, 1))
+             SYSLOG(MODULE_SHORT, "failed to route cs validation pages");

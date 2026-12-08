@@ -7691,7 +7691,9 @@
 					<key>ConfigData</key>
 					<data>
 					AScfkAGXHEABlx0QAZcepwGXHwACFx8BAhcM
-					AgIFAEUCBNaJAXccEQF3HQEBdx4XAXcfkA==
+					AgIFAEUCBNaJAXccEQF3HQEBdx4XAXcfkAIF
+					AEoCBCAgBXUABQV0NoACBQBjAgRPAAV1AAQF
+					dIJs
 					</data>
 					<key>FuncGroup</key>
 					<integer>1</integer>
@@ -7699,7 +7701,8 @@
 					<integer>13</integer>
 					<key>WakeConfigData</key>
 					<data>
-					AZcHJAIXDAI=
+					AZcHJAIXDAICBQBFAgTWiQIFAEoCBCAgBXUA
+					BQV0NoACBQBjAgRPAAV1AAQFdIJs
 					</data>
 					<key>WakeVerbReinit</key>
 					<true/>
